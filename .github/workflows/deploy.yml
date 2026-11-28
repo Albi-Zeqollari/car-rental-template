@@ -1,0 +1,56 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Hourly calendar refresh. Only runs when the repository variable
+    # ICAL_SYNC is "true" (Settings → Secrets and variables → Actions → Variables),
+    # so the demo doesn't redeploy every hour for nothing.
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name != 'schedule' || vars.ICAL_SYNC == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      - name: Sync fleet calendars (Google Calendar / iCal)
+        # If a feed is down, deploy anyway; the site falls back to sample data only when no file exists.
+        continue-on-error: true
+        env:
+          ICAL_URLS: ${{ secrets.ICAL_URLS }}
+        run: npm run sync-calendars
+
+      # Type-checks (fails on missing translations) and builds into dist/.
+      - run: npm run build
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
